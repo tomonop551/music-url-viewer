@@ -214,6 +214,17 @@ export async function getAiTagsMap(
   return new Map(results.map((row) => [String(row.message_id), rowToAiTag(row)]));
 }
 
+// 濃縮のスキップ判定用：保存済み指紋の全集合（#125）。
+// getAiTagsMap は id を IN 句に展開するため、catalog が 100 行を超えると D1 の
+// バインドパラメータ上限（100）に当たる（suggest/route.ts に同じ失敗の実測メモあり）。
+// バインド 0 個の全表スキャンなら行数に依存せず、tags テーブルは catalog 行数以下の小規模。
+export async function getAiTagFingerprints(db: D1Database): Promise<Map<string, string>> {
+  const { results } = await db
+    .prepare(`SELECT message_id, input_fingerprint FROM music_ai_tags`)
+    .all<Record<string, unknown>>();
+  return new Map(results.map((row) => [String(row.message_id), String(row.input_fingerprint)]));
+}
+
 function rowToAiTag(row: Record<string, unknown>): AiTagRow {
   const arr = (k: string) => parseJsonArray(row[k]);
   return {

@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { getD1Binding, getMusicRows, upsertAiTags, incrementAiBudget } from "@/lib/catalog/d1";
-import { buildEnrichPrompt, pickEnrichTargets, aiTagsSchema } from "@/lib/ai/enrich";
+import {
+  getD1Binding,
+  getMusicRows,
+  getAiTagFingerprints,
+  upsertAiTags,
+  incrementAiBudget,
+} from "@/lib/catalog/d1";
+import {
+  buildEnrichPrompt,
+  enrichFingerprint,
+  pickEnrichTargets,
+  aiTagsSchema,
+} from "@/lib/ai/enrich";
 import { callOpenRouter } from "@/lib/ai/openrouter";
 import { checkDailyLimit } from "@/lib/ai/budget";
-import { createHash } from "node:crypto";
 
 export const runtime = "nodejs";
 
@@ -85,14 +95,28 @@ export async function POST(request: Request) {
       error: "カタログの読み込みに失敗しました",
     });
   }
-  const targets = pickEnrichTargets(allRows).slice(0, limit);
+
+  // 保存済み指紋の読み出し失敗は「未タグ」扱いで継続する（fail-open）。ここが 500 になると
+  // tags テーブルを持たない環境で濃縮が一切回せなくなる。指紋が読めない回は再濃縮が
+  // 増えるだけなので、予算の浪费より実行の保証を取る。
+  const savedFingerprints = await getAiTagFingerprints(db).catch(() => new Map<string, string>());
+  const targets = (await pickEnrichTargets(allRows, savedFingerprints)).slice(0, limit);
+
+  // 対象 0 件はエラーではないが、既存の 200 + processed: 0 + 理由 の形式に合わせる（#125）。
+  // 予算は実行前に 1 回計上済みなので、この回も 1 リクエスト = 1 計上の変化はない。
+  if (targets.length === 0) {
+    return NextResponse.json({
+      processed: 0,
+      ok: 0,
+      results: [],
+      error: "濃縮対象がありません（全行タグ済みで入力不変、またはタイトルのある行が無い）",
+    });
+  }
 
   const results: EnrichResult[] = [];
   for (const row of targets) {
     const prompt = buildEnrichPrompt(row);
-    const fingerprint = createHash("sha256")
-      .update(`${row.url}\n${row.title ?? ""}`)
-      .digest("hex");
+    const fingerprint = await enrichFingerprint(row);
 
     const res = await callOpenRouter(
       { apiKey, model, prompt },
