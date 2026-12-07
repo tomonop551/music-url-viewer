@@ -182,18 +182,34 @@ export async function upsertAiTags(db: D1Database, row: AiTagRow): Promise<void>
     .run();
 }
 
-// AI 呼び出しの当日回数を原子的に加算し、新しい count を返す（1 リクエスト = 1 回）。
-// テーブルは他の用途から転用しない（列の意味が変わる転用は、後から読む人が誤解するため）。
-export async function incrementAiBudget(db: D1Database, day: string): Promise<number> {
+// AI 呼び出しの当日回数（モデル呼び出し 1 回 = 1 と数える）。
+export async function getAiBudgetCount(db: D1Database, day: string): Promise<number> {
   const row = await db
-    .prepare(
-      `INSERT INTO music_ai_budget(day, count) VALUES(?, 1)
-       ON CONFLICT(day) DO UPDATE SET count = count + 1
-       RETURNING count`,
-    )
+    .prepare(`SELECT count FROM music_ai_budget WHERE day = ?`)
     .bind(day)
     .first<{ count: number }>();
-  return row?.count ?? 1;
+  return row?.count ?? 0;
+}
+
+// 当日回数に amount を加算し、加算後の count を返す。合計が limit を超えるときは何も
+// 加算せず null を返すため、残り枠の判定と加算が 1 文で原子的になる（同時リクエストでも
+// 上限を超えない）。テーブルは他の用途から転用しない（列の意味が変わる転用は、後から読む人が誤解するため）。
+export async function reserveAiBudget(
+  db: D1Database,
+  day: string,
+  amount: number,
+  limit: number,
+): Promise<number | null> {
+  const row = await db
+    .prepare(
+      `INSERT INTO music_ai_budget(day, count) VALUES(?, ?)
+       ON CONFLICT(day) DO UPDATE SET count = count + excluded.count
+         WHERE count + excluded.count <= ?
+       RETURNING count`,
+    )
+    .bind(day, amount, limit)
+    .first<{ count: number }>();
+  return row?.count ?? null;
 }
 
 // タグの一括取得。候補の組み立てで曲ごとに D1 を叩かないため
