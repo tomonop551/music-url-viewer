@@ -55,12 +55,37 @@ export function buildEnrichPrompt(record: { title?: string }): string {
   ].join("\n");
 }
 
-// 濃縮対象は title のある行だけ。title 無しでは推定の材料が無いため。
-// 行の型は呼び出し側が持つ形（message_id 等を含む）をそのまま維持する。
-export function pickEnrichTargets<Row extends { title?: string | null }>(
-  rows: Row[],
-): (Row & { title: string })[] {
-  return rows.filter(
-    (r): r is Row & { title: string } => typeof r.title === "string" && r.title.trim() !== "",
+// 濃縮入力の指紋（#125）。アップロード時の保存（route の upsertAiTags）とスキップ判定が
+// 同じ式を使うため、この 1 箇所に置く（式がずれると指紋が永久に一致せず全行が毎回再濃縮される）。
+// node:crypto でなく Web Crypto: Workers 環境で node:crypto に依存できる保証が無い
+// （src/proxy.ts の同じ制約。crypto.subtle は Workers/Node 双方で使える）。
+export async function enrichFingerprint(record: {
+  url: string;
+  title?: string | null;
+}): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${record.url}\n${record.title ?? ""}`),
   );
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// 濃縮対象は title のある行のうち、未タグまたは入力（url+title）が変わった行だけ。
+// title 無しでは推定の材料が無いため。tags は message_id → 保存済み input_fingerprint
+// （music_ai_tags の全指紋）。指紋が一致する行は AI を呼んでも同じ結果になるため再濃縮せず、
+// 予算を新規・変更行へ回す（#125）。行の型は呼び出し側が持つ形をそのまま維持する。
+export async function pickEnrichTargets<
+  Row extends { message_id: string; url: string; title?: string | null },
+>(rows: Row[], tags: Map<string, string>): Promise<(Row & { title: string })[]> {
+  const judged = await Promise.all(
+    rows
+      .filter(
+        (r): r is Row & { title: string } => typeof r.title === "string" && r.title.trim() !== "",
+      )
+      .map(async (r) => ({
+        row: r,
+        changed: tags.get(r.message_id) !== (await enrichFingerprint(r)),
+      })),
+  );
+  return judged.filter((j) => j.changed).map((j) => j.row);
 }
