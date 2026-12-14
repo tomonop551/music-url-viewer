@@ -10,6 +10,9 @@ import { ThemeToggle } from "./ThemeToggle";
 interface MusicListProps {
   items: MusicUrlRecord[];
   query: string;
+  // AI タグの絞り込み（未指定は絞り込み無し）
+  genre?: string;
+  mood?: string;
   page: number;
   pageSize: number;
   total: number;
@@ -19,13 +22,29 @@ interface MusicListProps {
   hero?: ReactNode;
 }
 
-// 検索とページ送りは URL（?q=&page=）で表す。絞り込みは D1 側で済ませてあるので、
+// 検索とページ送りは URL（?q=&genre=&mood=&page=）で表す。絞り込みは D1 側で済ませてあるので、
 // ここは「与えられた 1 ページを描く」だけにしてある（ブラウザ側の状態を持たない）。
-export function MusicList({ items, query, page, pageSize, total, lastPage, hero }: MusicListProps) {
+export function MusicList({
+  items,
+  query,
+  genre = "",
+  mood = "",
+  page,
+  pageSize,
+  total,
+  lastPage,
+  hero,
+}: MusicListProps) {
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, total);
   // ヘッダーは総件数だけを持ち、範囲は一覧の見出しに置く（ヒーローの曲と混ざらないようにする）。
-  const totalLabel = query ? `「${query}」に一致 ${total} 曲` : `登録 ${total} 曲`;
+  const filters = [
+    query && `「${query}」`,
+    genre && `ジャンル: ${genre}`,
+    mood && `気分: ${mood}`,
+  ].filter((label): label is string => Boolean(label));
+  const totalLabel =
+    filters.length > 0 ? `${filters.join(" / ")} に一致 ${total} 曲` : `登録 ${total} 曲`;
   const rangeLabel = total === 0 ? "0 件" : `${from}〜${to} 件目`;
 
   return (
@@ -39,7 +58,7 @@ export function MusicList({ items, query, page, pageSize, total, lastPage, hero 
             </h1>
             <p className="mt-1 text-sm text-fg-muted">
               {totalLabel}
-              {query && (
+              {filters.length > 0 && (
                 <>
                   {" · "}
                   <Link
@@ -61,9 +80,12 @@ export function MusicList({ items, query, page, pageSize, total, lastPage, hero 
               role="search"
               className="flex w-full items-center gap-2 sm:w-auto"
             >
+              {/* タグで絞り込んでいる間の検索語入力が、その絞り込みを解除しないように引き継ぐ */}
+              {genre && <input type="hidden" name="genre" value={genre} />}
+              {mood && <input type="hidden" name="mood" value={mood} />}
               <div className="relative flex-1 sm:w-64">
                 <label htmlFor="music-search" className="sr-only">
-                  タイトルまたはURLで検索
+                  タイトル・URL・アーティストで検索
                 </label>
                 <svg
                   aria-hidden="true"
@@ -85,7 +107,7 @@ export function MusicList({ items, query, page, pageSize, total, lastPage, hero 
                   type="search"
                   name="q"
                   defaultValue={query}
-                  placeholder="タイトル・URLで検索"
+                  placeholder="タイトル・URL・アーティストで検索"
                   className="w-full rounded-xl border border-border-strong bg-surface py-2.5 pr-3 pl-9 text-sm text-fg shadow-sm transition outline-none placeholder:text-fg-subtle focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
                 />
               </div>
@@ -114,7 +136,7 @@ export function MusicList({ items, query, page, pageSize, total, lastPage, hero 
         </div>
 
         {items.length === 0 ? (
-          <EmptyState base="/" query={query} />
+          <EmptyState base="/" hasFilter={filters.length > 0} />
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {items.map((item) => (
@@ -124,7 +146,7 @@ export function MusicList({ items, query, page, pageSize, total, lastPage, hero 
         )}
       </section>
 
-      <PageNav base="/" query={query} page={page} lastPage={lastPage} />
+      <PageNav base="/" query={query} genre={genre} mood={mood} page={page} lastPage={lastPage} />
     </>
   );
 }

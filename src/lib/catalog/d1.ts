@@ -1,6 +1,6 @@
 // D1 データアクセス層。binding 型は構造的ミニマム（@cloudflare/workers-types 非依存で単体検証可能）。
 import { z } from "zod";
-import { parseMusicRows, type MusicRow } from "./catalog";
+import { parseMusicRows, parseTagList, type MusicRow } from "./catalog";
 import { pickDailyIndex } from "./daily-pick";
 
 export interface D1PreparedStatement {
@@ -44,6 +44,20 @@ function escapeLike(value: string): string {
 
 const totalSchema = z.object({ total: z.number().int().nonnegative() });
 
+// 一覧の行は AI タグを LEFT JOIN で足す。未付与の行を落とさないため LEFT JOIN（INNER JOIN だと
+// タグ未取得の行が一覧から消える）。COUNT も同じ FROM を使い、絞り込み時の total と表示件数を揃える。
+const CATALOG_FROM = `music_catalog m LEFT JOIN music_ai_tags t ON t.message_id = m.message_id`;
+
+// 配列列（JSON 文字列）を要素単位で絞る。LIKE の部分一致は「J-POP」が「J-POP-Rock」にも当たるため、
+// json_each で分解して要素の完全一致を見る。json_valid ガードは、壊れた 1 行が malformed JSON
+// エラーになって一覧全体を落とすのを防ぐ（壊れた行は「タグ無し」扱いで一覧には残る）。
+function tagCondition(column: "genres" | "moods"): string {
+  return `EXISTS (
+    SELECT 1 FROM json_each(CASE WHEN json_valid(t.${column}) THEN t.${column} ELSE '[]' END)
+     WHERE lower(json_each.value) = lower(?)
+  )`;
+}
+
 export interface MusicPage {
   rows: MusicRow[];
   total: number; // 絞り込み後の総件数（ページ番号の算出と「N〜M 件目」の表示に使う）
@@ -52,20 +66,46 @@ export interface MusicPage {
   lastPage: number;
 }
 
-// 一覧表示用。検索語とページ番号を受け取り、その範囲だけを D1 から取る。
-// 検索はタイトルと URL の部分一致（タイトル未取得の行も URL で辿れるようにするため）。
+export interface MusicPageOptions {
+  query?: string;
+  page?: number;
+  pageSize?: number;
+  genre?: string;
+  mood?: string;
+}
+
+// 一覧表示用。検索語・タグ・ページ番号を受け取り、その範囲だけを D1 から取る。
+// 検索はタイトル・URL・アーティスト名の部分一致（タイトル未取得の行も URL やアーティスト名で辿れる）。
 export async function getMusicPage(
   db: D1Database,
-  options: { query?: string; page?: number; pageSize?: number } = {},
+  options: MusicPageOptions = {},
 ): Promise<MusicPage> {
   const pageSize = options.pageSize ?? MUSIC_PAGE_SIZE;
   const query = (options.query ?? "").trim();
-  const filter = query ? "WHERE (title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')" : "";
-  const pattern = `%${escapeLike(query)}%`;
-  const filterParams = query ? [pattern, pattern] : [];
+  const genre = (options.genre ?? "").trim();
+  const mood = (options.mood ?? "").trim();
+
+  const conditions: string[] = [];
+  const filterParams: unknown[] = [];
+  if (query) {
+    const pattern = `%${escapeLike(query)}%`;
+    conditions.push(
+      `(m.title LIKE ? ESCAPE '\\' OR m.url LIKE ? ESCAPE '\\' OR t.artist LIKE ? ESCAPE '\\')`,
+    );
+    filterParams.push(pattern, pattern, pattern);
+  }
+  if (genre) {
+    conditions.push(tagCondition("genres"));
+    filterParams.push(genre);
+  }
+  if (mood) {
+    conditions.push(tagCondition("moods"));
+    filterParams.push(mood);
+  }
+  const filter = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
   const totalRow = await db
-    .prepare(`SELECT COUNT(*) AS total FROM music_catalog ${filter}`)
+    .prepare(`SELECT COUNT(*) AS total FROM ${CATALOG_FROM} ${filter}`)
     .bind(...filterParams)
     .first<unknown>();
   const total = totalSchema.safeParse(totalRow).data?.total ?? 0;
@@ -78,9 +118,9 @@ export async function getMusicPage(
 
   const { results } = await db
     .prepare(
-      `SELECT message_id, url, timestamp, title, dopamine
-         FROM music_catalog ${filter}
-        ORDER BY timestamp DESC
+      `SELECT m.message_id, m.url, m.timestamp, m.title, m.dopamine, t.artist, t.genres, t.moods
+         FROM ${CATALOG_FROM} ${filter}
+        ORDER BY m.timestamp DESC
         LIMIT ? OFFSET ?`,
     )
     .bind(...filterParams, pageSize, (page - 1) * pageSize)
@@ -139,17 +179,7 @@ export interface AiTagRow {
 }
 
 // D1 から読んだ行の検証。配列列（genres 等）は JSON 文字列で保存しているため、
-// 読み出し時にパースする。壊れた行は落とさず「未取得」に倒す（1 行の破損で一覧を失わないため）。
-function parseJsonArray(raw: unknown): string[] | undefined {
-  if (typeof raw !== "string" || raw === "") return undefined;
-  try {
-    const v = JSON.parse(raw);
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
+// 読み出し時にパースする（壊れた行は落とさず「未取得」に倒す。catalog.parseTagList）。
 export async function upsertAiTags(db: D1Database, row: AiTagRow): Promise<void> {
   await db
     .prepare(
@@ -215,13 +245,12 @@ export async function getAiTagsMap(
 }
 
 function rowToAiTag(row: Record<string, unknown>): AiTagRow {
-  const arr = (k: string) => parseJsonArray(row[k]);
   return {
     message_id: String(row.message_id),
     artist: typeof row.artist === "string" ? row.artist : undefined,
-    genres: arr("genres"),
-    moods: arr("moods"),
-    languages: arr("languages"),
+    genres: parseTagList(row.genres),
+    moods: parseTagList(row.moods),
+    languages: parseTagList(row.languages),
     era: typeof row.era === "string" ? row.era : undefined,
     ai_dopamine: typeof row.ai_dopamine === "number" ? row.ai_dopamine : undefined,
     model: String(row.model),

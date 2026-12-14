@@ -1,6 +1,6 @@
 import type { MusicUrlRecord } from "@/types/music";
 
-import { compactUrl, DopamineChip, formatTimestamp, PlatformChip } from "./MusicDisplay";
+import { compactUrl, DopamineChip, formatTimestamp, PlatformChip, TagChip } from "./MusicDisplay";
 
 interface MusicCardProps {
   item: MusicUrlRecord;
@@ -35,8 +35,24 @@ export function MusicCard({ item }: MusicCardProps) {
         </a>
       </h2>
 
+      {item.artist && (
+        <p className="mt-1 truncate text-xs font-medium text-fg-muted">{item.artist}</p>
+      )}
+
       {item.title && (
         <p className="mt-1.5 truncate text-xs text-fg-muted">{compactUrl(item.url)}</p>
+      )}
+
+      {/* AI タグ未取得の行は何も描かない（従来どおりの見た目に戻る） */}
+      {(item.genres?.length ?? 0) + (item.moods?.length ?? 0) > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {item.genres?.map((genre) => (
+            <TagChip key={`genre-${genre}`} kind="genre" value={genre} />
+          ))}
+          {item.moods?.map((mood) => (
+            <TagChip key={`mood-${mood}`} kind="mood" value={mood} />
+          ))}
+        </div>
       )}
 
       {typeof item.dopamine === "number" && (

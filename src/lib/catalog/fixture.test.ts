@@ -63,4 +63,33 @@ describe("フィクスチャデータ源", () => {
 
     expect(fixtureMusicPage({ query: "該当しない検索語" }).total).toBe(0);
   });
+
+  it("検索はアーティスト名にも当たる", () => {
+    const byArtist = fixtureMusicPage({ query: "ヨルシカ" });
+    expect(byArtist.total).toBe(1);
+    expect(byArtist.rows[0]?.message_id).toBe("fixture-0005");
+  });
+
+  it("ジャンルで絞ると total とページ数が一致する", () => {
+    const all = fixtureMusicPage();
+    const jpop = fixtureMusicPage({ genre: "j-pop", pageSize: 2 });
+    const expected = fixtureMusicRows().filter((row) => row.genres?.includes("J-POP")).length;
+
+    expect(expected).toBeGreaterThan(0);
+    expect(expected).toBeLessThan(all.total); // タグ未付与の行は絞り込み時だけ落ちる
+    expect(jpop.total).toBe(expected);
+    expect(jpop.lastPage).toBe(Math.ceil(expected / 2));
+    expect(jpop.rows.every((row) => row.genres?.some((tag) => tag.toLowerCase() === "j-pop"))).toBe(
+      true,
+    );
+  });
+
+  it("気分とジャンルは AND で重なる（要素の完全一致で、部分一致しない）", () => {
+    const jpopRock = fixtureMusicPage({ genre: "ロック", mood: "爽快" });
+    expect(jpopRock.rows.map((row) => row.message_id)).toEqual(["fixture-0005"]);
+
+    // 「J-POP」で「J-POP」以外のジャンル（部分一致する語）を拾わない
+    expect(fixtureMusicPage({ genre: "J-P" }).total).toBe(0);
+    expect(fixtureMusicPage({ genre: "演歌" }).total).toBe(0);
+  });
 });

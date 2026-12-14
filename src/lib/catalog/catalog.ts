@@ -18,6 +18,29 @@ const optionalText = z
   .transform((v) => v || undefined)
   .optional();
 
+// 配列列（genres 等）は D1 では JSON 文字列、フィクスチャでは配列のまま来る。どちらも
+// 同じ形に寄せるのは、表示側に「ソースごとの読み分け」を持ち込まないため。
+// 壊れた値は行ごと落とさず「未取得」に倒す（1 行の破損で一覧を失わない）。
+export function parseTagList(raw: unknown): string[] | undefined {
+  const values = typeof raw === "string" ? parseJson(raw) : raw;
+  if (!Array.isArray(values)) return undefined;
+  const tags = values.filter((value): value is string => typeof value === "string" && value !== "");
+  return tags.length > 0 ? tags : undefined;
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+const tagList = z
+  .unknown()
+  .transform((raw) => parseTagList(raw))
+  .optional();
+
 export const musicRowSchema = z.object({
   message_id: z.string().min(1),
   url: z.string().min(1),
@@ -28,6 +51,10 @@ export const musicRowSchema = z.object({
     .unknown()
     .transform((v) => score(v) ?? undefined)
     .optional(),
+  // AI タグ（music_ai_tags を LEFT JOIN で取る）。未付与の行では undefined。
+  artist: optionalText,
+  genres: tagList,
+  moods: tagList,
 });
 
 export type MusicRow = z.infer<typeof musicRowSchema>;
@@ -75,7 +102,7 @@ export function parseMusicRows(values: unknown[]): MusicRow[] {
   return rows;
 }
 
-// MusicRow を表示用の MusicUrlRecord へ写す。title / dopamine は未取得のときだけ欠かせる。
+// MusicRow を表示用の MusicUrlRecord へ写す。title / dopamine / AI タグは未取得のときだけ欠かせる。
 export function toRecord(row: MusicRow): MusicUrlRecord {
   return {
     message_id: row.message_id,
@@ -83,5 +110,8 @@ export function toRecord(row: MusicRow): MusicUrlRecord {
     timestamp: row.timestamp,
     ...(row.title ? { title: row.title } : {}),
     ...(row.dopamine !== undefined ? { dopamine: row.dopamine } : {}),
+    ...(row.artist ? { artist: row.artist } : {}),
+    ...(row.genres ? { genres: row.genres } : {}),
+    ...(row.moods ? { moods: row.moods } : {}),
   };
 }
