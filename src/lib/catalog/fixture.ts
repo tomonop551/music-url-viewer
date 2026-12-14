@@ -21,26 +21,37 @@ function newestFirst(a: MusicRow, b: MusicRow): number {
   return a.timestamp < b.timestamp ? 1 : -1;
 }
 
+// タグは要素の完全一致（大小文字は ASCII のみ無視）。D1 側の json_each 条件と揃える。
+function hasTag(tags: string[] | undefined, wanted: string): boolean {
+  return tags?.some((tag) => tag.toLowerCase() === wanted) ?? false;
+}
+
 // 一覧と同じ検証（musicRowSchema）を通してから使う。フィクスチャでも本番と同じ基準で
 // 行が落ちるため、「フィクスチャでは表示できるが本番では消える」というズレを持ち込まない。
 export function fixtureMusicRows(): MusicRow[] {
   return parseMusicRows(fixture).sort(newestFirst);
 }
 
-// D1 版 getMusicPage と同じ見え方（部分一致の絞り込み → 新しい順 → ページ丸め）を再現する。
-// 絞り込みの対象（title と url）・最終ページへの丸め・既定ページサイズを揃えないと、
+// D1 版 getMusicPage と同じ見え方（部分一致の絞り込み → タグの要素一致 → 新しい順 → ページ丸め）を再現する。
+// 絞り込みの対象（title / url / artist）・最終ページへの丸め・既定ページサイズを揃えないと、
 // ローカルと本番でページ数や件数が食い違う。
 export function fixtureMusicPage(
-  options: { query?: string; page?: number; pageSize?: number } = {},
+  options: { query?: string; page?: number; pageSize?: number; genre?: string; mood?: string } = {},
 ): MusicPage {
   const pageSize = options.pageSize ?? MUSIC_PAGE_SIZE;
   const query = (options.query ?? "").trim().toLowerCase();
-  const matched = query
-    ? fixtureMusicRows().filter(
-        (row) =>
-          (row.title ?? "").toLowerCase().includes(query) || row.url.toLowerCase().includes(query),
-      )
-    : fixtureMusicRows();
+  const genre = (options.genre ?? "").trim().toLowerCase();
+  const mood = (options.mood ?? "").trim().toLowerCase();
+
+  const matched = fixtureMusicRows().filter(
+    (row) =>
+      (!query ||
+        [row.title ?? "", row.url, row.artist ?? ""].some((value) =>
+          value.toLowerCase().includes(query),
+        )) &&
+      (!genre || hasTag(row.genres, genre)) &&
+      (!mood || hasTag(row.moods, mood)),
+  );
 
   const total = matched.length;
   const lastPage = Math.max(1, Math.ceil(total / pageSize));

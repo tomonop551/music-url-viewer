@@ -4,14 +4,20 @@
     "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     "timestamp": "2026-10-05T12:00:00.000Z",
     "title": "フィクスチャ Alpha",
-    "dopamine": 8
+    "dopamine": 8,
+    "artist": "ヨルシカ",
+    "genres": ["J-POP", "ロック"],
+    "moods": ["爽快"]
   },
   {
     "message_id": "fixture-0004",
     "url": "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
     "timestamp": "2026-10-04T12:00:00.000Z",
     "title": "フィクスチャ Beta",
-    "dopamine": 6
+    "dopamine": 6,
+    "artist": "Ado",
+    "genres": ["J-POP"],
+    "moods": ["切ない"]
   },
   {
     "message_id": "fixture-0003",
@@ -23,7 +29,10 @@
     "message_id": "fixture-0002",
     "url": "https://music.youtube.com/playlist?list=PLfixture0000000000000000000000000000",
     "timestamp": "2026-10-02T12:00:00.000Z",
-    "title": "フィクスチャ Delta（動画 ID を持たない URL）"
+    "title": "フィクスチャ Delta（動画 ID を持たない URL）",
+    "artist": "米津玄師",
+    "genres": ["J-POP", "ポップス"],
+    "moods": ["穏やか"]
   },
   {
     "message_id": "fixture-0001",

@@ -169,7 +169,7 @@ export function PlaylistSelector({
       </header>
 
       {items.length === 0 ? (
-        <EmptyState base="/playlists" query={query} />
+        <EmptyState base="/playlists" hasFilter={Boolean(query)} />
       ) : (
         <>
           <div className="mb-4 flex items-center justify-between gap-3">

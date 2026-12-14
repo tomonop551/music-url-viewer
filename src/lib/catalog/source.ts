@@ -19,14 +19,19 @@ const EMPTY_PAGE: MusicPage = {
 export async function loadMusicPage({
   query,
   page,
+  genre,
+  mood,
 }: {
   query: string;
   page: number;
+  genre?: string;
+  mood?: string;
 }): Promise<MusicPage> {
-  if (isFixtureSource(process.env.MUSIC_DATA_SOURCE)) return fixtureMusicPage({ query, page });
+  if (isFixtureSource(process.env.MUSIC_DATA_SOURCE))
+    return fixtureMusicPage({ query, page, genre, mood });
 
   const db = getD1Binding(getCloudflareContext().env);
-  return db ? getMusicPage(db, { query, page }) : EMPTY_PAGE;
+  return db ? getMusicPage(db, { query, page, genre, mood }) : EMPTY_PAGE;
 }
 
 // 「今日の一曲」。検索語は受け取らない（絞り込み後の件数で選ぶと、検索のたびに曲が変わる）。

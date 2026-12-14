@@ -1,5 +1,6 @@
 // 一覧カードと「今日の一曲」で同じ見せ方をするための共有部品。
 // 片方だけ書式が変わると、同じ曲が上下に並んだときに食い違って見えるため規則はここに集める。
+import Link from "next/link";
 
 // 日付は Asia/Tokyo 固定で整形する。表示をリクエストのタイムゾーン任せにすると、
 // SSR（Workers は UTC）とブラウザで文字列が食い違い、hydration で表示が入れ替わる。
@@ -65,5 +66,25 @@ export function DopamineChip({ value }: { value: number }) {
     <span className="inline-flex items-center gap-1 rounded-full bg-pink-50 px-2.5 py-1 text-[11px] font-semibold text-pink-700 ring-1 ring-inset ring-pink-100 dark:bg-pink-950 dark:text-pink-400 dark:ring-pink-900">
       中毒性<span className="tabular-nums">{value}</span>
     </span>
+  );
+}
+
+const tagTone = {
+  genre:
+    "bg-surface-muted text-fg-muted ring-border hover:bg-blue-50 hover:text-accent dark:hover:bg-blue-950",
+  mood: "bg-violet-50 text-violet-700 ring-violet-100 hover:bg-violet-100 dark:bg-violet-950 dark:text-violet-400 dark:ring-violet-900",
+};
+
+// AI タグ（ジャンル・気分）のチップ。絞り込みの導線も兼ねるのでリンクにしてある。
+// 一覧カードはタイトルの擬似要素でカード全面を当たり判定にしているため、z-index でその上に出す
+// （そうしないとチップのクリックがカードのリンクに吸われる）。
+export function TagChip({ kind, value }: { kind: "genre" | "mood"; value: string }) {
+  return (
+    <Link
+      href={`/?${kind}=${encodeURIComponent(value)}`}
+      className={`relative z-10 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset transition ${tagTone[kind]}`}
+    >
+      {value}
+    </Link>
   );
 }

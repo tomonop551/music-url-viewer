@@ -74,20 +74,96 @@ describe("一覧のページング", () => {
     expect((await getMusicPage(fakeDb(0).db, { page: 3 })).page).toBe(1);
   });
 
-  it("検索語はタイトルと URL の両方に当てる", async () => {
+  it("検索語はタイトル・URL・アーティスト名に当てる", async () => {
     const { db, queries } = fakeDb(3);
     await getMusicPage(db, { query: "  花譜  " });
-    expect(queries[0].sql).toContain("title LIKE ?");
-    expect(queries[0].sql).toContain("url LIKE ?");
+    expect(queries[0].sql).toContain("m.title LIKE ?");
+    expect(queries[0].sql).toContain("m.url LIKE ?");
+    // タイトル未取得の行もアーティスト名で辿れるようにする
+    expect(queries[0].sql).toContain("t.artist LIKE ?");
     // 前後の空白は落として部分一致にする
-    expect(queries[0].params).toEqual(["%花譜%", "%花譜%"]);
-    expect(queries[1].params).toEqual(["%花譜%", "%花譜%", MUSIC_PAGE_SIZE, 0]);
+    expect(queries[0].params).toEqual(["%花譜%", "%花譜%", "%花譜%"]);
+    expect(queries[1].params).toEqual(["%花譜%", "%花譜%", "%花譜%", MUSIC_PAGE_SIZE, 0]);
   });
 
   it("ワイルドカードは文字として検索する", async () => {
     const { db, queries } = fakeDb(0);
     await getMusicPage(db, { query: "100%_test\\" });
-    expect(queries[0].params).toEqual(["%100\\%\\_test\\\\%", "%100\\%\\_test\\\\%"]);
+    expect(queries[0].params).toEqual([
+      "%100\\%\\_test\\\\%",
+      "%100\\%\\_test\\\\%",
+      "%100\\%\\_test\\\\%",
+    ]);
+  });
+});
+
+describe("AI タグの取得と絞り込み", () => {
+  it("一覧はタグを LEFT JOIN で足し、未タグ行も数える", async () => {
+    const { db, queries } = fakeDb(3, [
+      {
+        message_id: "1",
+        url: "https://youtu.be/demo",
+        timestamp: "2026-01-01T00:00:00Z",
+        artist: "ヨルシカ",
+        genres: '["J-POP","ロック"]',
+        moods: '["爽快"]',
+      },
+      // タグ未付与の行（LEFT JOIN の右側は NULL）。一覧から消えてはいけない。
+      musicRow,
+    ]);
+    const result = await getMusicPage(db, {});
+
+    expect(result.total).toBe(3);
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0]?.genres).toEqual(["J-POP", "ロック"]);
+    expect(result.rows[1]?.genres).toBeUndefined();
+
+    for (const query of queries) {
+      expect(query.sql).toContain("LEFT JOIN music_ai_tags");
+      expect(query.sql).not.toContain("INNER JOIN");
+    }
+    expect(queries[1].sql).toContain("t.artist");
+    expect(queries[1].sql).toContain("t.genres");
+  });
+
+  it("ジャンル絞り込みは JSON の要素一致で行い、LIKE の部分一致にしない", async () => {
+    const { db, queries } = fakeDb(2);
+    const result = await getMusicPage(db, { genre: " J-POP " });
+
+    // 件数も同じ FROM・同じ条件で数える（total と表示件数がずれない）
+    expect(queries[0].sql).toContain("LEFT JOIN music_ai_tags");
+    expect(queries[0].sql).toContain("json_each");
+    expect(queries[0].sql).toContain("json_valid(t.genres)");
+    expect(queries[0].sql).not.toContain("genres LIKE");
+    expect(queries[0].params).toEqual(["J-POP"]);
+    expect(queries[1].params).toEqual(["J-POP", MUSIC_PAGE_SIZE, 0]);
+    expect(result.total).toBe(2);
+  });
+
+  it("ジャンルと気分は AND で重ねる", async () => {
+    const { db, queries } = fakeDb(1);
+    await getMusicPage(db, { genre: "ロック", mood: "静か" });
+
+    expect(queries[0].sql).toContain("json_valid(t.genres)");
+    expect(queries[0].sql).toContain("json_valid(t.moods)");
+    expect(queries[0].sql).toContain(" AND ");
+    expect(queries[0].params).toEqual(["ロック", "静か"]);
+    expect(queries[1].params).toEqual(["ロック", "静か", MUSIC_PAGE_SIZE, 0]);
+  });
+
+  it("検索語・ジャンル・気分の順にパラメータを束ねる", async () => {
+    const { db, queries } = fakeDb(120);
+    await getMusicPage(db, { query: "花譜", genre: "J-POP", mood: "静か", page: 2 });
+
+    expect(queries[1].params).toEqual([
+      "%花譜%",
+      "%花譜%",
+      "%花譜%",
+      "J-POP",
+      "静か",
+      MUSIC_PAGE_SIZE,
+      MUSIC_PAGE_SIZE,
+    ]);
   });
 });
 
